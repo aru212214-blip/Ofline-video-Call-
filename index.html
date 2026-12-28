@@ -1,1 +1,274 @@
 
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Connect Video Call</title>
+
+<style>
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  padding: 18px;
+  background: #101827;
+  color: white;
+  font-family: Arial, sans-serif;
+}
+h1 {
+  text-align: center;
+  color: #35dfbd;
+}
+.video-box {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+video {
+  width: 100%;
+  min-height: 170px;
+  background: #263449;
+  border-radius: 12px;
+  object-fit: cover;
+}
+button {
+  width: 100%;
+  padding: 13px;
+  margin: 6px 0;
+  border: 0;
+  border-radius: 9px;
+  background: #18b99b;
+  color: white;
+  font-size: 15px;
+  font-weight: bold;
+}
+button.danger {
+  background: #e34d59;
+}
+textarea {
+  width: 100%;
+  height: 110px;
+  padding: 10px;
+  border-radius: 9px;
+  background: #263449;
+  color: white;
+  border: 1px solid #52647b;
+}
+h3 {
+  color: #35dfbd;
+}
+#status {
+  text-align: center;
+  color: #ffd166;
+  margin: 15px 0;
+}
+</style>
+</head>
+
+<body>
+
+<h1>📹 Connect Video Call</h1>
+
+<div class="video-box">
+  <div>
+    <p>My Camera</p>
+    <video id="localVideo" autoplay muted playsinline></video>
+  </div>
+  <div>
+    <p>Other Person</p>
+    <video id="remoteVideo" autoplay playsinline></video>
+  </div>
+</div>
+
+<p id="status">Not connected</p>
+
+<button onclick="startCamera()">📷 Start Camera</button>
+<button onclick="createOffer()">Create Call (Offer)</button>
+
+<h3>1. Your Offer / Answer</h3>
+<textarea id="localCode" placeholder="Your generated code appears here"></textarea>
+<button onclick="copyCode()">Copy My Code</button>
+
+<h3>2. Paste Other Person's Code</h3>
+<textarea id="remoteCode" placeholder="Paste received code here"></textarea>
+
+<button onclick="createAnswer()">Accept Offer & Create Answer</button>
+<button onclick="applyAnswer()">Apply Received Answer</button>
+
+<button class="danger" onclick="hangup()">End Call</button>
+
+<script>
+let pc = null;
+let localStream = null;
+
+const localVideo = document.getElementById("localVideo");
+const remoteVideo = document.getElementById("remoteVideo");
+const statusText = document.getElementById("status");
+
+function status(message) {
+  statusText.textContent = message;
+}
+
+async function startCamera() {
+  try {
+    if (!localStream) {
+      localStream = await navigator.mediaDevices.getUserMedia({
+        video: true,
+        audio: true
+      });
+      localVideo.srcObject = localStream;
+    }
+    status("Camera and microphone ready");
+  } catch (error) {
+    status("Camera permission error: " + error.message);
+  }
+}
+
+async function makeConnection() {
+  if (!localStream) {
+    await startCamera();
+  }
+
+  if (!localStream) throw new Error("Camera is not available");
+
+  if (!pc) {
+    pc = new RTCPeerConnection({
+      iceServers: [
+        { urls: "stun:stun.l.google.com:19302" }
+      ]
+    });
+
+    localStream.getTracks().forEach(track => {
+      pc.addTrack(track, localStream);
+    });
+
+    pc.ontrack = event => {
+      remoteVideo.srcObject = event.streams[0];
+      status("Video call connected");
+    };
+
+    pc.onconnectionstatechange = () => {
+      status("Connection: " + pc.connectionState);
+    };
+  }
+}
+
+function waitForICE() {
+  return new Promise(resolve => {
+    if (pc.iceGatheringState === "complete") {
+      resolve();
+      return;
+    }
+
+    const timeout = setTimeout(resolve, 12000);
+
+    pc.addEventListener("icegatheringstatechange", () => {
+      if (pc.iceGatheringState === "complete") {
+        clearTimeout(timeout);
+        resolve();
+      }
+    });
+  });
+}
+
+async function createOffer() {
+  try {
+    await makeConnection();
+
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    status("Preparing call code...");
+
+    await waitForICE();
+
+    document.getElementById("localCode").value =
+      JSON.stringify(pc.localDescription);
+
+    status("Offer ready. Send it to the other person.");
+  } catch (error) {
+    status(error.message);
+  }
+}
+
+async function createAnswer() {
+  try {
+    const offer = JSON.parse(
+      document.getElementById("remoteCode").value
+    );
+
+    await makeConnection();
+    await pc.setRemoteDescription(offer);
+
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+
+    status("Preparing answer...");
+
+    await waitForICE();
+
+    document.getElementById("localCode").value =
+      JSON.stringify(pc.localDescription);
+
+    status("Answer ready. Send it to the caller.");
+  } catch (error) {
+    status("Error: " + error.message);
+  }
+}
+
+async function applyAnswer() {
+  try {
+    if (!pc) throw new Error("Create an offer first");
+
+    const answer = JSON.parse(
+      document.getElementById("remoteCode").value
+    );
+
+    await pc.setRemoteDescription(answer);
+    status("Answer received. Connecting...");
+  } catch (error) {
+    status("Error: " + error.message);
+  }
+}
+
+async function copyCode() {
+  const value = document.getElementById("localCode").value;
+
+  if (!value) {
+    status("Generate your code first");
+    return;
+  }
+
+  try {
+    await navigator.clipboard.writeText(value);
+    status("Code copied!");
+  } catch (error) {
+    status("Please copy the code manually");
+  }
+}
+
+function hangup() {
+  if (pc) {
+    pc.close();
+    pc = null;
+  }
+
+  if (localStream) {
+    localStream.getTracks().forEach(track => track.stop());
+    localStream = null;
+  }
+
+  localVideo.srcObject = null;
+  remoteVideo.srcObject = null;
+
+  document.getElementById("localCode").value = "";
+  document.getElementById("remoteCode").value = "";
+
+  status("Call ended");
+}
+</script>
+
+</body>
+</html>
+
